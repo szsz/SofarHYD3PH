@@ -147,6 +147,29 @@ The provided `homeassistantenergyoverview.yaml` includes:
 - 5‑minute moving average statistics graph
 - History graphs for PV, Battery, Grid, Output, and Load power
 - A quick legend/description block
+- A second **Energy** view (requires the HACS cards `apexcharts-card` and
+  `config-template-card`, plus a date-only helper `input_datetime.energy_chart_day`,
+  created under Settings → Devices & services → Helpers → Date and/or time):
+  - **Selected day**: a date picker with Previous / Today / Next buttons, the day's
+    generated / usage / import / export totals (kWh) and a chart of the average power
+    per 5 minutes (kW) for that day, with the battery level (%) as a line on a second axis
+  - **Daily** (last 30 days) and **Monthly** (last 12 months) energy charts (kWh)
+  - In every chart import is drawn as bars above zero, export as bars below zero,
+    generation and usage as lines; the tooltip lists all four values of the hovered range
+
+Totals and the daily/monthly charts read Home Assistant long-term statistics of the
+`..._total` counters (the counter's increase within the day or month). The 5-minute chart
+reads the 5-minute means of the power sensors (PV power, PCC power split by sign, Home
+Power Usage). Home Assistant keeps 5-minute statistics for about 10 days; for older days
+the chart falls back to hourly means.
+
+If your entities carry a different prefix (for example because the device was first
+adopted under another name), replace `sensor.sofarhyd3ph_` in the dashboard YAML.
+
+Huge spikes in these charts or in the Energy panel mean a counter briefly reported a wrong
+value and Home Assistant counted it as a meter reset. The firmware filters such reads (see
+"Energy counter glitch filter" in `sofarhyd3ph.yaml`); spikes recorded earlier can be
+corrected under Developer tools → Statistics → adjust sum.
 
 Paste the YAML into a view&#39;s Raw editor or use it as a reference to build your own.
 

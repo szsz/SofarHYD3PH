@@ -387,6 +387,16 @@ sensor:
             }
             return x;
 
+  # --- Energy counter glitch filter ---
+  # The inverter occasionally answers one poll with a wrong counter value
+  # (e.g. 499.9 instead of 50830.1 kWh). Home Assistant treats the drop as a
+  # meter reset (state_class: total_increasing) and adds the whole total to its
+  # statistics again, which shows up as a huge spike in the Energy dashboard.
+  # Every energy counter below therefore only publishes a value that continues
+  # from the last accepted one. Anything else (a drop, or a jump of more than
+  # MAX_STEP kWh) must repeat for CONFIRM consecutive polls before it is
+  # accepted, so real resets (midnight for the "Today" counters) still pass.
+
   # --- Energy totals / daily counters ---
   # These should be device_class: energy, state_class: total_increasing
   # 0684–0685 PV_Generation_Today (U32, 0.01 kWh)
@@ -407,6 +417,32 @@ sensor:
             return NAN;
           }
           return x * 0.01f;
+      # Drop single bad reads (see "Energy counter glitch filter" above)
+      - &energy_glitch_filter
+        lambda: |-
+          static float last = NAN;   // last accepted value
+          static float cand = NAN;   // out-of-range value awaiting confirmation
+          static int cand_n = 0;
+          const float MAX_STEP = 5.0f;  // max plausible kWh increase between polls
+          const int CONFIRM = 6;        // consecutive consistent reads (~1 min)
+          if (isnan(x)) return {};
+          if (!isnan(last) && x >= last && x - last <= MAX_STEP) {
+            cand_n = 0;
+            last = x;
+            return x;
+          }
+          if (cand_n > 0 && x >= cand && x - cand <= MAX_STEP) {
+            cand_n++;
+          } else {
+            cand_n = 1;
+          }
+          cand = x;
+          if (cand_n >= CONFIRM) {
+            last = cand;
+            cand_n = 0;
+            return x;
+          }
+          return {};
 
   # 0686–0687 PV_Generation_Total (U32, 0.1 kWh)
   - platform: modbus_controller
@@ -426,6 +462,7 @@ sensor:
             return NAN;
           }
           return x * 0.1f;
+      - *energy_glitch_filter
 
   # 0688–0689 Load_Consumption_Today (U32, 0.01 kWh)
   - platform: modbus_controller
@@ -445,6 +482,7 @@ sensor:
             return NAN;
           }
           return x * 0.01f;
+      - *energy_glitch_filter
 
   # 068A–068B Load_Consumption_Total (U32, 0.1 kWh)
   - platform: modbus_controller
@@ -464,6 +502,7 @@ sensor:
             return NAN;
           }
           return x * 0.1f;
+      - *energy_glitch_filter
 
   # 068C–068D Energy_Purchase_Today (U32, 0.01 kWh)
   - platform: modbus_controller
@@ -483,6 +522,7 @@ sensor:
             return NAN;
           }
           return x * 0.01f;
+      - *energy_glitch_filter
 
   # 068E–068F Energy_Purchase_Total (U32, 0.1 kWh)
   - platform: modbus_controller
@@ -502,6 +542,7 @@ sensor:
             return NAN;
           }
           return x * 0.1f;
+      - *energy_glitch_filter
 
   # 0690–0691 Energy_Selling_Today (U32, 0.01 kWh)
   - platform: modbus_controller
@@ -521,6 +562,7 @@ sensor:
             return NAN;
           }
           return x * 0.01f;
+      - *energy_glitch_filter
 
   # 0692–0693 Energy_Selling_Total (U32, 0.1 kWh)
   - platform: modbus_controller
@@ -540,6 +582,7 @@ sensor:
             return NAN;
           }
           return x * 0.1f;
+      - *energy_glitch_filter
 
   # 0694–0695 Bat_Charge_Today (U32, 0.01 kWh)
   - platform: modbus_controller
@@ -559,6 +602,7 @@ sensor:
             return NAN;
           }
           return x * 0.01f;
+      - *energy_glitch_filter
 
   # 0696–0697 Bat_Charge_Total (U32, 0.1 kWh)
   - platform: modbus_controller
@@ -578,6 +622,7 @@ sensor:
             return NAN;
           }
           return x * 0.1f;
+      - *energy_glitch_filter
 
   # 0698–0699 Bat_Discharge_Today (U32, 0.01 kWh)
   - platform: modbus_controller
@@ -597,6 +642,7 @@ sensor:
             return NAN;
           }
           return x * 0.01f;
+      - *energy_glitch_filter
 
   # 069A–069B Bat_Discharge_Total (U32, 0.1 kWh)
   - platform: modbus_controller
@@ -616,6 +662,7 @@ sensor:
             return NAN;
           }
           return x * 0.1f;
+      - *energy_glitch_filter
 
   # Derived metric: Load + Output - PCC
   - platform: template

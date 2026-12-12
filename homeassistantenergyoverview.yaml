@@ -85,3 +85,492 @@ views:
             title: Home Power
         column_span: 4
     header: {}
+  - title: Energy
+    path: energy
+    icon: mdi:chart-bar
+    sections:
+    - type: grid
+      cards:
+      - type: heading
+        heading: Selected day
+        heading_style: title
+      - type: custom:config-template-card
+        variables:
+          D: |-
+            (() => {
+              const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+              const today = new Date();
+              today.setHours(0, 0, 0, 0);
+              let sel = new Date(states['input_datetime.energy_chart_day'].state + 'T00:00:00');
+              if (isNaN(sel) || sel > today) sel = today;
+              const offset = Math.round((sel - today) / 86400000);
+              const shift = (n) => { const d = new Date(sel); d.setDate(d.getDate() + n); return iso(d > today ? today : d); };
+              return {
+                offset: offset,
+                span: offset === 0 ? {start: 'day'} : {start: 'day', offset: offset + 'd'},
+                period: {calendar: {period: 'day', offset: offset}},
+                label: offset === 0 ? 'today' : sel.toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'}),
+                prev: shift(-1), next: shift(1), today: iso(today),
+              };
+            })()
+        entities:
+        - input_datetime.energy_chart_day
+        card:
+          type: vertical-stack
+          cards:
+          - type: horizontal-stack
+            cards:
+            - type: entities
+              entities:
+              - entity: input_datetime.energy_chart_day
+                name: Day
+            - type: button
+              icon: mdi:chevron-left
+              name: Previous
+              icon_height: 28px
+              tap_action:
+                action: perform-action
+                perform_action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.energy_chart_day
+                data:
+                  date: ${D.prev}
+            - type: button
+              icon: mdi:calendar-today
+              name: Today
+              icon_height: 28px
+              tap_action:
+                action: perform-action
+                perform_action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.energy_chart_day
+                data:
+                  date: ${D.today}
+            - type: button
+              icon: mdi:chevron-right
+              name: Next
+              icon_height: 28px
+              tap_action:
+                action: perform-action
+                perform_action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.energy_chart_day
+                data:
+                  date: ${D.next}
+          - type: horizontal-stack
+            cards:
+            - type: statistic
+              entity: sensor.sofarhyd3ph_pv_generation_total
+              name: Generated
+              icon: mdi:solar-power
+              stat_type: change
+              period: ${D.period}
+            - type: statistic
+              entity: sensor.sofarhyd3ph_load_consumption_total
+              name: Usage
+              icon: mdi:home-lightning-bolt
+              stat_type: change
+              period: ${D.period}
+            - type: statistic
+              entity: sensor.sofarhyd3ph_energy_purchase_total
+              name: Import
+              icon: mdi:transmission-tower-import
+              stat_type: change
+              period: ${D.period}
+            - type: statistic
+              entity: sensor.sofarhyd3ph_energy_selling_total
+              name: Export
+              icon: mdi:transmission-tower-export
+              stat_type: change
+              period: ${D.period}
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: ${'Power (kW) and battery (%), 5-minute averages · ' + D.label}
+              show_states: false
+            graph_span: 24h
+            span: ${D.span}
+            stacked: true
+            apex_config:
+              chart:
+                height: 320px
+              legend:
+                show: true
+              tooltip:
+                shared: true
+                intersect: false
+                followCursor: true
+                x:
+                  formatter: EVAL:function(v) { const d = new Date(v); const p = (n) => String(n).padStart(2, '0'); const e = new Date(v + 300000); return p(d.getHours()) + ':' + p(d.getMinutes()) + '–' + p(e.getHours()) + ':' + p(e.getMinutes()); }
+              xaxis:
+                crosshairs:
+                  show: true
+                tooltip:
+                  enabled: false
+            yaxis:
+            - id: power
+              decimals: 1
+            - id: soc
+              opposite: true
+              min: 0
+              max: 100
+              decimals: 0
+            series:
+            - entity: sensor.sofarhyd3ph_pcc_active_power_total
+              name: Import
+              type: column
+              color: '#e45649'
+              float_precision: 2
+              extend_to: false
+              show:
+                legend_value: false
+              data_generator: |
+                const s = new Date(start).getTime();
+                const e = Math.min(new Date(end).getTime(), Date.now());
+                const ws = (period) => hass.callWS({
+                  type: 'recorder/statistics_during_period',
+                  start_time: new Date(s).toISOString(),
+                  end_time: new Date(e).toISOString(),
+                  statistic_ids: [entity.entity_id], period: period, types: ['mean'],
+                }).then((r) => r[entity.entity_id] || []);
+                // 5-minute mean of the power sensor. Home Assistant keeps 5-minute
+                // statistics for about 10 days; older days fall back to hourly means.
+                let step = 300000;
+                let rows = await ws('5minute');
+                if (!rows.length) {
+                  step = 3600000;
+                  rows = await ws('hour');
+                }
+                const points = new Map();
+                for (let t = s; t < e; t += step) points.set(t, null);
+                for (const row of rows) {
+                  const m = row.mean;
+                  if (!points.has(row.start) || m == null || Math.abs(m) > 100) continue;
+                  points.set(row.start, Math.round((Math.max(-m, 0)) * 100) / 100);
+                }
+                return [...points.entries()];
+              unit: kW
+              yaxis_id: power
+            - entity: sensor.sofarhyd3ph_pcc_active_power_total
+              name: Export
+              type: column
+              color: '#3a9d5d'
+              float_precision: 2
+              extend_to: false
+              show:
+                legend_value: false
+              invert: true
+              data_generator: |
+                const s = new Date(start).getTime();
+                const e = Math.min(new Date(end).getTime(), Date.now());
+                const ws = (period) => hass.callWS({
+                  type: 'recorder/statistics_during_period',
+                  start_time: new Date(s).toISOString(),
+                  end_time: new Date(e).toISOString(),
+                  statistic_ids: [entity.entity_id], period: period, types: ['mean'],
+                }).then((r) => r[entity.entity_id] || []);
+                // 5-minute mean of the power sensor. Home Assistant keeps 5-minute
+                // statistics for about 10 days; older days fall back to hourly means.
+                let step = 300000;
+                let rows = await ws('5minute');
+                if (!rows.length) {
+                  step = 3600000;
+                  rows = await ws('hour');
+                }
+                const points = new Map();
+                for (let t = s; t < e; t += step) points.set(t, null);
+                for (const row of rows) {
+                  const m = row.mean;
+                  if (!points.has(row.start) || m == null || Math.abs(m) > 100) continue;
+                  points.set(row.start, Math.round((Math.max(m, 0)) * 100) / 100);
+                }
+                return [...points.entries()];
+              unit: kW
+              yaxis_id: power
+            - entity: sensor.sofarhyd3ph_pv_power_total
+              name: Generated
+              type: line
+              color: '#e0a100'
+              float_precision: 2
+              extend_to: false
+              show:
+                legend_value: false
+              stroke_width: 2
+              curve: straight
+              data_generator: |
+                const s = new Date(start).getTime();
+                const e = Math.min(new Date(end).getTime(), Date.now());
+                const ws = (period) => hass.callWS({
+                  type: 'recorder/statistics_during_period',
+                  start_time: new Date(s).toISOString(),
+                  end_time: new Date(e).toISOString(),
+                  statistic_ids: [entity.entity_id], period: period, types: ['mean'],
+                }).then((r) => r[entity.entity_id] || []);
+                // 5-minute mean of the power sensor. Home Assistant keeps 5-minute
+                // statistics for about 10 days; older days fall back to hourly means.
+                let step = 300000;
+                let rows = await ws('5minute');
+                if (!rows.length) {
+                  step = 3600000;
+                  rows = await ws('hour');
+                }
+                const points = new Map();
+                for (let t = s; t < e; t += step) points.set(t, null);
+                for (const row of rows) {
+                  const m = row.mean;
+                  if (!points.has(row.start) || m == null || Math.abs(m) > 100) continue;
+                  points.set(row.start, Math.round((m) * 100) / 100);
+                }
+                return [...points.entries()];
+              unit: kW
+              yaxis_id: power
+            - entity: sensor.sofarhyd3ph_home_power_usage
+              name: Usage
+              type: line
+              color: '#3b7dd8'
+              float_precision: 2
+              extend_to: false
+              show:
+                legend_value: false
+              stroke_width: 2
+              curve: straight
+              data_generator: |
+                const s = new Date(start).getTime();
+                const e = Math.min(new Date(end).getTime(), Date.now());
+                const ws = (period) => hass.callWS({
+                  type: 'recorder/statistics_during_period',
+                  start_time: new Date(s).toISOString(),
+                  end_time: new Date(e).toISOString(),
+                  statistic_ids: [entity.entity_id], period: period, types: ['mean'],
+                }).then((r) => r[entity.entity_id] || []);
+                // 5-minute mean of the power sensor. Home Assistant keeps 5-minute
+                // statistics for about 10 days; older days fall back to hourly means.
+                let step = 300000;
+                let rows = await ws('5minute');
+                if (!rows.length) {
+                  step = 3600000;
+                  rows = await ws('hour');
+                }
+                const points = new Map();
+                for (let t = s; t < e; t += step) points.set(t, null);
+                for (const row of rows) {
+                  const m = row.mean;
+                  if (!points.has(row.start) || m == null || Math.abs(m) > 100) continue;
+                  points.set(row.start, Math.round((m) * 100) / 100);
+                }
+                return [...points.entries()];
+              unit: kW
+              yaxis_id: power
+            - entity: sensor.sofarhyd3ph_battery_soc_average
+              name: Battery
+              type: line
+              color: '#8e5bd0'
+              float_precision: 0
+              extend_to: false
+              show:
+                legend_value: false
+              stroke_width: 2
+              curve: straight
+              data_generator: |
+                const s = new Date(start).getTime();
+                const e = Math.min(new Date(end).getTime(), Date.now());
+                const ws = (period) => hass.callWS({
+                  type: 'recorder/statistics_during_period',
+                  start_time: new Date(s).toISOString(),
+                  end_time: new Date(e).toISOString(),
+                  statistic_ids: [entity.entity_id], period: period, types: ['mean'],
+                }).then((r) => r[entity.entity_id] || []);
+                // 5-minute mean of the power sensor. Home Assistant keeps 5-minute
+                // statistics for about 10 days; older days fall back to hourly means.
+                let step = 300000;
+                let rows = await ws('5minute');
+                if (!rows.length) {
+                  step = 3600000;
+                  rows = await ws('hour');
+                }
+                const points = new Map();
+                for (let t = s; t < e; t += step) points.set(t, null);
+                for (const row of rows) {
+                  const m = row.mean;
+                  if (!points.has(row.start) || m == null || Math.abs(m) > 100) continue;
+                  points.set(row.start, Math.round((m) * 100) / 100);
+                }
+                return [...points.entries()];
+              unit: '%'
+              yaxis_id: soc
+        grid_options:
+          columns: full
+          rows: auto
+      - type: heading
+        heading: Daily and monthly
+        heading_style: title
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          title: Daily energy, kWh (last 30 days)
+          show_states: false
+        graph_span: 30d
+        span:
+          end: day
+        stacked: true
+        apex_config:
+          chart:
+            height: 320px
+          legend:
+            show: true
+          yaxis:
+            decimalsInFloat: 1
+          tooltip:
+            shared: true
+            intersect: false
+            followCursor: true
+            x:
+              formatter: 'EVAL:function(v) { return new Date(v).toLocaleDateString(undefined, {weekday: ''short'', day: ''numeric'', month: ''short'', year: ''numeric''}); }'
+          xaxis:
+            crosshairs:
+              show: true
+            tooltip:
+              enabled: false
+        series:
+        - entity: sensor.sofarhyd3ph_energy_purchase_total
+          name: Import
+          type: column
+          color: '#e45649'
+          float_precision: 1
+          extend_to: false
+          show:
+            legend_value: false
+          statistics:
+            type: change
+            period: day
+            align: start
+        - entity: sensor.sofarhyd3ph_energy_selling_total
+          name: Export
+          type: column
+          color: '#3a9d5d'
+          float_precision: 1
+          extend_to: false
+          show:
+            legend_value: false
+          invert: true
+          statistics:
+            type: change
+            period: day
+            align: start
+        - entity: sensor.sofarhyd3ph_pv_generation_total
+          name: Generated
+          type: line
+          color: '#e0a100'
+          float_precision: 1
+          extend_to: false
+          show:
+            legend_value: false
+          stroke_width: 2
+          curve: straight
+          statistics:
+            type: change
+            period: day
+            align: start
+        - entity: sensor.sofarhyd3ph_load_consumption_total
+          name: Usage
+          type: line
+          color: '#3b7dd8'
+          float_precision: 1
+          extend_to: false
+          show:
+            legend_value: false
+          stroke_width: 2
+          curve: straight
+          statistics:
+            type: change
+            period: day
+            align: start
+        grid_options:
+          columns: 24
+          rows: auto
+      - type: custom:apexcharts-card
+        header:
+          show: true
+          title: Monthly energy, kWh (last 12 months)
+          show_states: false
+        graph_span: 12month
+        span:
+          end: month
+        stacked: true
+        apex_config:
+          chart:
+            height: 320px
+          legend:
+            show: true
+          yaxis:
+            decimalsInFloat: 1
+          tooltip:
+            shared: true
+            intersect: false
+            followCursor: true
+            x:
+              formatter: 'EVAL:function(v) { return new Date(v).toLocaleDateString(undefined, {month: ''long'', year: ''numeric''}); }'
+          xaxis:
+            crosshairs:
+              show: true
+            tooltip:
+              enabled: false
+        series:
+        - entity: sensor.sofarhyd3ph_energy_purchase_total
+          name: Import
+          type: column
+          color: '#e45649'
+          float_precision: 1
+          extend_to: false
+          show:
+            legend_value: false
+          statistics:
+            type: change
+            period: month
+            align: start
+        - entity: sensor.sofarhyd3ph_energy_selling_total
+          name: Export
+          type: column
+          color: '#3a9d5d'
+          float_precision: 1
+          extend_to: false
+          show:
+            legend_value: false
+          invert: true
+          statistics:
+            type: change
+            period: month
+            align: start
+        - entity: sensor.sofarhyd3ph_pv_generation_total
+          name: Generated
+          type: line
+          color: '#e0a100'
+          float_precision: 1
+          extend_to: false
+          show:
+            legend_value: false
+          stroke_width: 2
+          curve: straight
+          statistics:
+            type: change
+            period: month
+            align: start
+        - entity: sensor.sofarhyd3ph_load_consumption_total
+          name: Usage
+          type: line
+          color: '#3b7dd8'
+          float_precision: 1
+          extend_to: false
+          show:
+            legend_value: false
+          stroke_width: 2
+          curve: straight
+          statistics:
+            type: change
+            period: month
+            align: start
+        grid_options:
+          columns: 24
+          rows: auto
+      column_span: 4
+    header: {}
